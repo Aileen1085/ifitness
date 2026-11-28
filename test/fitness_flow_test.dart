@@ -20,13 +20,19 @@ class MemoryRepository implements Repository {
   Future<List<Record>> read() async => records.values.toList();
 
   @override
-  Future<void> put(Record value) async {
-    records[(value.kind, value.id)] = Record(
-      value.kind,
-      value.id,
-      value.day,
-      jsonDecode(jsonEncode(value.data)) as Json,
-    );
+  Future<void> put(Record value) => putAll([value]);
+
+  @override
+  Future<void> putAll(List<Record> values) async {
+    records.addAll({
+      for (final value in values)
+        (value.kind, value.id): Record(
+          value.kind,
+          value.id,
+          value.day,
+          jsonDecode(jsonEncode(value.data)) as Json,
+        ),
+    });
   }
 
   @override

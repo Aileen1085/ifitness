@@ -389,7 +389,12 @@ class _FoodEditorState extends State<FoodEditor> {
   }
 
   Future<void> _save() async {
-    if (_busy || !_form.currentState!.validate()) return;
+    if (_busy) return;
+    final invalid = _form.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      await Scrollable.ensureVisible(invalid.first.context);
+      return;
+    }
     final unit = _unit;
     if (unit == null) {
       message(context, '请按包装选择克或毫升。');
@@ -437,102 +442,107 @@ class _FoodEditorState extends State<FoodEditor> {
       key: _form,
       child: PageBody(
         children: [
-          TextFormField(
-            controller: _name,
-            decoration: const InputDecoration(labelText: '食物名称'),
-            validator: (value) =>
-                (value ?? '').trim().isEmpty ? '请输入食物名称' : null,
-            onChanged: (_) {
-              if (_source != null) setState(() => _source = null);
-            },
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: _busy ? null : _pick,
-              icon: const Icon(Icons.search),
-              label: const Text('从食品库选择'),
-            ),
-          ),
-          const SectionTitle('本次份量和营养'),
-          Surface(
-            child: Column(
-              spacing: AppSpace.md,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!_lockedUnit) ...[
-                  if (_unit == null)
-                    Text('按包装营养表选择份量单位。', style: context.type.bodySmall),
-                  Wrap(
-                    spacing: AppSpace.sm,
-                    children: [
-                      for (final unit in FoodUnit.values)
-                        ChoiceChip(
-                          label: Text(
-                            unit == FoodUnit.grams ? '克（g）' : '毫升（mL）',
-                          ),
-                          selected: unit == _unit,
-                          onSelected: (_) => setState(() => _unit = unit),
-                        ),
-                    ],
-                  ),
-                ],
-                TextFormField(
-                  key: const ValueKey('food-amount'),
-                  controller: _amount,
-                  decoration: InputDecoration(
-                    labelText: '份量',
-                    suffixText: _unit?.label,
-                  ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  validator: (value) =>
-                      (decimal(value ?? '') ?? 0) <= 0 ? '请输入大于零的份量' : null,
-                  onChanged: (_) => _scaleNutrition(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: '食物名称'),
+                validator: (value) =>
+                    (value ?? '').trim().isEmpty ? '请输入食物名称' : null,
+                onChanged: (_) {
+                  if (_source != null) setState(() => _source = null);
+                },
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _pick,
+                  icon: const Icon(Icons.search),
+                  label: const Text('从食品库选择'),
                 ),
-                if (_unit case final unit?)
-                  Wrap(
-                    spacing: AppSpace.sm,
-                    children: [
-                      for (final amount in [50, 100, 150, 200])
-                        ActionChip(
-                          label: Text('$amount ${unit.label}'),
-                          onPressed: () {
-                            _amount.text = '$amount';
-                            _scaleNutrition();
-                          },
-                        ),
+              ),
+              const SectionTitle('本次份量和营养'),
+              Surface(
+                child: Column(
+                  spacing: AppSpace.md,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!_lockedUnit) ...[
+                      if (_unit == null)
+                        Text('按包装营养表选择份量单位。', style: context.type.bodySmall),
+                      Wrap(
+                        spacing: AppSpace.sm,
+                        children: [
+                          for (final unit in FoodUnit.values)
+                            ChoiceChip(
+                              label: Text(
+                                unit == FoodUnit.grams ? '克（g）' : '毫升（mL）',
+                              ),
+                              selected: unit == _unit,
+                              onSelected: (_) => setState(() => _unit = unit),
+                            ),
+                        ],
+                      ),
                     ],
-                  ),
-                Text(
-                  _source == null
-                      ? '营养值可留空。请填写这次实际吃的份量所含营养。'
-                      : '营养值按本次份量换算，可手动调整。来源 $_source。',
-                  style: context.type.bodySmall,
+                    TextFormField(
+                      key: const ValueKey('food-amount'),
+                      controller: _amount,
+                      decoration: InputDecoration(
+                        labelText: '份量',
+                        suffixText: _unit?.label,
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (value) =>
+                          (decimal(value ?? '') ?? 0) <= 0 ? '请输入大于零的份量' : null,
+                      onChanged: (_) => _scaleNutrition(),
+                    ),
+                    if (_unit case final unit?)
+                      Wrap(
+                        spacing: AppSpace.sm,
+                        children: [
+                          for (final amount in [50, 100, 150, 200])
+                            ActionChip(
+                              label: Text('$amount ${unit.label}'),
+                              onPressed: () {
+                                _amount.text = '$amount';
+                                _scaleNutrition();
+                              },
+                            ),
+                        ],
+                      ),
+                    Text(
+                      _source == null
+                          ? '营养值可留空。请填写这次实际吃的份量所含营养。'
+                          : '营养值按本次份量换算，可手动调整。来源 $_source。',
+                      style: context.type.bodySmall,
+                    ),
+                    for (final nutrient in dailyNutrients)
+                      TextFormField(
+                        key: ValueKey('food-${nutrient.name}'),
+                        controller: _fields[nutrient],
+                        decoration: InputDecoration(
+                          labelText: nutrient.label,
+                          suffixText: nutrient.unit,
+                        ),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (value) => _updateRate(nutrient, value),
+                        validator: (value) {
+                          if ((value ?? '').trim().isEmpty) return null;
+                          final number = decimal(value!);
+                          return number == null || number < 0
+                              ? '请输入大于或等于零的数值'
+                              : null;
+                        },
+                      ),
+                  ],
                 ),
-                for (final nutrient in dailyNutrients)
-                  TextFormField(
-                    key: ValueKey('food-${nutrient.name}'),
-                    controller: _fields[nutrient],
-                    decoration: InputDecoration(
-                      labelText: nutrient.label,
-                      suffixText: nutrient.unit,
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: (value) => _updateRate(nutrient, value),
-                    validator: (value) {
-                      if ((value ?? '').trim().isEmpty) return null;
-                      final number = decimal(value!);
-                      return number == null || number < 0
-                          ? '请输入大于或等于零的数值'
-                          : null;
-                    },
-                  ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),

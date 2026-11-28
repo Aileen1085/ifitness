@@ -14,6 +14,7 @@ class Record {
 abstract interface class Repository {
   Future<List<Record>> read();
   Future<void> put(Record value);
+  Future<void> putAll(List<Record> values);
   Future<void> remove(String kind, String id);
   Future<void> clear();
 }
@@ -56,13 +57,32 @@ class SqliteRepository implements Repository {
 
   @override
   Future<void> put(Record value) async {
-    await _db.insert('local_record', {
-      'kind': value.kind,
-      'id': value.id,
-      'day': value.day,
-      'payload': jsonEncode(value.data),
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await _db.insert(
+      'local_record',
+      _row(value),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
+
+  @override
+  Future<void> putAll(List<Record> values) async {
+    final batch = _db.batch();
+    for (final value in values) {
+      batch.insert(
+        'local_record',
+        _row(value),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Map<String, Object?> _row(Record value) => {
+    'kind': value.kind,
+    'id': value.id,
+    'day': value.day,
+    'payload': jsonEncode(value.data),
+  };
 
   @override
   Future<void> remove(String kind, String id) async {

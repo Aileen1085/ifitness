@@ -11,17 +11,32 @@ import 'pulldown_views.dart';
 import 'store.dart';
 import 'ui.dart';
 
+final _launchingWorkoutRoutes = <ModalRoute<dynamic>>{};
+
 Future<void> launchWorkout(
   BuildContext context,
   FitnessStore store, {
   Plan? plan,
   ScheduledPlan? session,
   String? day,
-}) => safeAction(context, () async {
-  final workout = await store.start(plan: plan, session: session, day: day);
-  if (context.mounted && ModalRoute.of(context)?.isCurrent == true)
-    await openPage<void>(context, WorkoutEditor(store, workout));
-});
+}) async {
+  final route = ModalRoute.of(context);
+  if (route == null ||
+      !route.isCurrent ||
+      !_launchingWorkoutRoutes.add(route)) {
+    return;
+  }
+  try {
+    await safeAction(context, () async {
+      final workout = await store.start(plan: plan, session: session, day: day);
+      if (context.mounted && route.isCurrent) {
+        await openPage<void>(context, WorkoutEditor(store, workout));
+      }
+    });
+  } finally {
+    _launchingWorkoutRoutes.remove(route);
+  }
+}
 
 Future<void> _launchPlan(BuildContext context, FitnessStore store, Plan plan) =>
     launchWorkout(
@@ -360,6 +375,23 @@ class _TargetForm {
   final Exercise exercise;
   String sets, amount, load;
   OverhandPulldownGrip grip;
+
+  static String? validateSets(String? value) {
+    final count = int.tryParse(value?.trim() ?? '');
+    return count == null || count < 1 || count > 99 ? '1–99' : null;
+  }
+
+  static String? validateLoad(String? value) {
+    if ((value ?? '').trim().isEmpty) return null;
+    final kg = decimal(value!);
+    return kg == null || kg < 0 ? '重量无效' : null;
+  }
+
+  bool get isValid =>
+      (exercise.measure == Measure.cardio || validateSets(sets) == null) &&
+      positiveInt(amount) == null &&
+      (!exercise.measure.hasLoad || validateLoad(load) == null);
+
   Target value() => Target(
     exercise,
     sets: exercise.measure == Measure.cardio ? 1 : int.parse(sets.trim()),
@@ -388,6 +420,9 @@ class _PlanEditorState extends State<PlanEditor> {
   ];
   bool busy = false;
 
+  static String? _validateName(String? value) =>
+      (value ?? '').trim().isEmpty ? '请输入计划名称' : null;
+
   @override
   void dispose() {
     name.dispose();
@@ -395,32 +430,44 @@ class _PlanEditorState extends State<PlanEditor> {
   }
 
   Future<void> add() async {
-    final exercise = await openPage<Exercise>(
+    final selection = await openPage<ExerciseSelection>(
       context,
       ExerciseLibrary(widget.store, pick: true),
     );
-    if (mounted && exercise != null)
-      setState(
-        () => targets.add(
-          _TargetForm(
-            Target(
-              exercise,
-              sets: exercise.measure == Measure.cardio ? 1 : 3,
-              amount: exercise.measure == Measure.cardio
-                  ? 1200
-                  : exercise.measure == Measure.time
-                  ? 30
-                  : 10,
-            ),
+    if (!mounted || selection == null) return;
+    final exercise = selection.exercise;
+    setState(
+      () => targets.add(
+        _TargetForm(
+          Target(
+            exercise,
+            sets: exercise.measure == Measure.cardio ? 1 : 3,
+            amount: exercise.measure == Measure.cardio
+                ? 1200
+                : exercise.measure == Measure.time
+                ? 30
+                : 10,
+            grip: selection.grip,
           ),
         ),
-      );
+      ),
+    );
   }
 
   Future<void> save() async {
     if (busy || !form.currentState!.validate()) return;
+    final nameError = _validateName(name.text);
+    if (nameError != null) {
+      message(context, nameError);
+      return;
+    }
     if (targets.isEmpty) {
       message(context, '请先添加至少一个动作。');
+      return;
+    }
+    final invalid = targets.where((target) => !target.isValid).firstOrNull;
+    if (invalid != null) {
+      message(context, '请检查「${invalid.exercise.name}」的组数、次数、时长或配重。');
       return;
     }
     setState(() => busy = true);
@@ -484,8 +531,7 @@ class _PlanEditorState extends State<PlanEditor> {
               labelText: '计划名称',
               hintText: '例如 背部训练',
             ),
-            validator: (value) =>
-                (value ?? '').trim().isEmpty ? '请输入计划名称' : null,
+            validator: _validateName,
           ),
           const SectionTitle('每周训练日'),
           Wrap(
@@ -589,12 +635,7 @@ class _PlanEditorState extends State<PlanEditor> {
                       decoration: const InputDecoration(labelText: '目标组数'),
                       keyboardType: TextInputType.number,
                       onChanged: (v) => target.sets = v,
-                      validator: (v) {
-                        final count = int.tryParse(v?.trim() ?? '');
-                        return count == null || count < 1 || count > 99
-                            ? '1–99'
-                            : null;
-                      },
+                      validator: _TargetForm.validateSets,
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -624,11 +665,7 @@ class _PlanEditorState extends State<PlanEditor> {
                         decimal: true,
                       ),
                       onChanged: (v) => target.load = v,
-                      validator: (v) {
-                        if ((v ?? '').trim().isEmpty) return null;
-                        final kg = decimal(v!);
-                        return kg == null || kg < 0 ? '重量无效' : null;
-                      },
+                      validator: _TargetForm.validateLoad,
                     ),
                   ),
                 ],
@@ -692,11 +729,12 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
   }
 
   Future<void> add() async {
-    final exercise = await openPage<Exercise>(
+    final selection = await openPage<ExerciseSelection>(
       context,
       ExerciseLibrary(widget.store, pick: true),
     );
-    if (!mounted || exercise == null) return;
+    if (!mounted || selection == null) return;
+    final exercise = selection.exercise;
     setState(
       () => workout.exercises.add(
         widget.store.addTarget(
@@ -708,6 +746,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
                 : exercise.measure == Measure.time
                 ? 30
                 : 10,
+            grip: selection.grip,
           ),
         ),
       ),
@@ -717,6 +756,13 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
 
   Future<void> save() async {
     if (busy) return;
+    if (workout.exercises.any(
+      (item) =>
+          item.sets.any((set) => set.done && !set.valid(item.exercise.measure)),
+    )) {
+      message(context, '请更正已完成组的重量、次数或时长后再保存。');
+      return;
+    }
     if (!workout.hasResults) {
       message(context, '请先完成至少一组或一条有氧记录。');
       return;
@@ -1213,7 +1259,6 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
                 value.load = last.load;
                 value.amount = last.amount;
                 value.grip = last.grip ?? value.grip;
-                value.done = false;
                 inputRevisions.update(
                   value.id,
                   (n) => n + 1,
@@ -1298,7 +1343,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
     onChanged: (text) {
       update(text);
-      if (value.done) setState(() => value.done = false);
+      if (value.done) setState(() {});
       persistDraft();
     },
   );

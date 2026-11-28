@@ -17,6 +17,7 @@ class FitnessStore extends ChangeNotifier {
   final DateTime Function() now;
   final _random = Random.secure();
   final _starting = <String, Future<Workout>>{};
+  final _mealCopies = <(String, int), Future<void>>{};
   final custom = <Exercise>[];
   final plans = <Plan>[];
   final changes = <ScheduleChange>[];
@@ -395,33 +396,49 @@ class FitnessStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> copyMeal(String day, int meal) async {
-    final date = DateTime.parse(day);
-    final previous = dayKey(DateTime(date.year, date.month, date.day - 1));
-    final items = food
-        .where((f) => f.day == previous && f.meal == meal)
-        .toList();
-    for (final f in items) {
-      await saveFood(
-        FoodEntry(
-          newId(),
-          day,
-          meal,
-          f.name,
-          f.amount,
-          f.calories,
-          protein: f.protein,
-          carbs: f.carbs,
-          fat: f.fat,
-          unit: f.unit,
-          source: f.source,
-        ),
-      );
-    }
+  Future<void> copyMeal(String day, int meal) {
+    final destination = (day, meal);
+    return _mealCopies.putIfAbsent(
+      destination,
+      () => _copyMeal(day, meal).whenComplete(() {
+        _mealCopies.remove(destination);
+      }),
+    );
+  }
+
+  Future<void> _copyMeal(String day, int meal) async {
+    final previous = dayKey(offsetDay(DateTime.parse(day), -1));
+    final copies = [
+      for (final entry in food)
+        if (entry.day == previous && entry.meal == meal)
+          FoodEntry(
+            newId(),
+            day,
+            meal,
+            entry.name,
+            entry.amount,
+            entry.calories,
+            protein: entry.protein,
+            carbs: entry.carbs,
+            fat: entry.fat,
+            unit: entry.unit,
+            source: entry.source,
+          ),
+    ];
+    if (copies.isEmpty) return;
+    await repository.putAll([
+      for (final entry in copies) Record('food', entry.id, day, entry.toJson()),
+    ]);
+    food.addAll(copies);
+    notifyListeners();
   }
 
   Future<void> clear() async {
     await _pendingNutrition;
+    await Future.wait([
+      for (final copy in _mealCopies.values)
+        copy.then<void>((_) {}, onError: (Object _) {}),
+    ]);
     await repository.clear();
     custom.clear();
     plans.clear();

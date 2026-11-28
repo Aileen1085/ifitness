@@ -1,7 +1,7 @@
 name: exercise_diary
 description: 本地优先的轻量健身日记
 publish_to: none
-version: 0.1.0+19
+version: 0.1.1+20
 environment:
   sdk: '>=3.12.0 <4.0.0'
   flutter: '>=3.47.0'

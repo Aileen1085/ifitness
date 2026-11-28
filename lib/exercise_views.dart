@@ -9,6 +9,8 @@ import 'pulldown_views.dart';
 import 'store.dart';
 import 'ui.dart';
 
+typedef ExerciseSelection = ({Exercise exercise, OverhandPulldownGrip? grip});
+
 class ExerciseLibrary extends StatefulWidget {
   const ExerciseLibrary(this.store, {super.key, this.pick = false});
   final FitnessStore store;
@@ -37,7 +39,10 @@ class _ExerciseLibraryState extends State<ExerciseLibrary> {
     );
     if (!mounted || exercise == null) return;
     if (widget.pick) {
-      Navigator.pop(context, exercise);
+      Navigator.pop<ExerciseSelection>(context, (
+        exercise: exercise,
+        grip: null,
+      ));
     } else {
       query.clear();
       setState(() {
@@ -203,7 +208,7 @@ class _ExerciseLibraryState extends State<ExerciseLibrary> {
                         return Surface(
                           padding: ExerciseCardContent.padding,
                           onTap: () async {
-                            final picked = await openPage<Exercise>(
+                            final picked = await openPage<ExerciseSelection>(
                               context,
                               ExerciseDetail(
                                 widget.store,
@@ -228,7 +233,10 @@ class _ExerciseLibraryState extends State<ExerciseLibrary> {
                                     tooltip: '添加${item.name}',
                                     icon: const Icon(Icons.add_circle_outline),
                                     onPressed: () =>
-                                        Navigator.pop(context, item),
+                                        Navigator.pop<ExerciseSelection>(
+                                          context,
+                                          (exercise: item, grip: null),
+                                        ),
                                   )
                                 : Icon(
                                     Icons.chevron_right,
@@ -317,7 +325,10 @@ class _ExerciseDetailState extends State<ExerciseDetail> {
           ? SafeArea(
               minimum: const EdgeInsets.fromLTRB(18, 8, 18, 9),
               child: FilledButton.icon(
-                onPressed: () => Navigator.pop(context, exercise),
+                onPressed: () => Navigator.pop<ExerciseSelection>(context, (
+                  exercise: exercise,
+                  grip: hasGripChoice ? selectedGrip : null,
+                )),
                 icon: const Icon(Icons.add),
                 label: const Text('添加这个动作'),
               ),
@@ -599,12 +610,16 @@ class _CustomExercisePageState extends State<CustomExercisePage> {
   bool busy = false;
 
   Future<void> save() async {
-    if (!form.currentState!.validate() || busy) return;
-    form.currentState!.save();
+    if (busy || !form.currentState!.validate()) return;
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) {
+      message(context, '请输入动作名称');
+      return;
+    }
     setState(() => busy = true);
     final exercise = Exercise(
       id: widget.initial?.id ?? widget.store.newId(),
-      name: name.trim(),
+      name: trimmedName,
       measure: measure,
       equipment: equipmentLabel(equipment.trim()),
       primary: primary.toList(),
@@ -650,7 +665,7 @@ class _CustomExercisePageState extends State<CustomExercisePage> {
                   decoration: const InputDecoration(labelText: '动作名称'),
                   validator: (value) =>
                       (value ?? '').trim().isEmpty ? '请输入动作名称' : null,
-                  onSaved: (value) => name = value ?? '',
+                  onChanged: (value) => name = value,
                   maxLength: 50,
                 ),
                 DropdownButtonFormField<Measure>(
@@ -667,13 +682,13 @@ class _CustomExercisePageState extends State<CustomExercisePage> {
                 TextFormField(
                   initialValue: equipment,
                   decoration: const InputDecoration(labelText: '器械（可选）'),
-                  onSaved: (value) => equipment = value ?? '',
+                  onChanged: (value) => equipment = value,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   initialValue: aliases,
                   decoration: const InputDecoration(labelText: '别名（用顿号分隔）'),
-                  onSaved: (value) => aliases = value ?? '',
+                  onChanged: (value) => aliases = value,
                 ),
               ],
             ),
@@ -697,7 +712,7 @@ class _CustomExercisePageState extends State<CustomExercisePage> {
             minLines: 2,
             maxLines: 6,
             decoration: const InputDecoration(hintText: '每行一个动作要点'),
-            onSaved: (value) => steps = value ?? '',
+            onChanged: (value) => steps = value,
           ),
         ],
       ),

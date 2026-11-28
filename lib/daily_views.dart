@@ -769,6 +769,15 @@ class _WaterSettingsPageState extends State<WaterSettingsPage> {
 
   Future<void> save() async {
     if (busy || !form.currentState!.validate()) return;
+    final goalValue = int.tryParse(goal.trim());
+    final cupValue = int.tryParse(cup.trim());
+    if (goalValue == null ||
+        goalValue <= 0 ||
+        cupValue == null ||
+        cupValue <= 0) {
+      message(context, '每日目标和常用杯量请输入正整数。');
+      return;
+    }
     if (enabled && fixedMode && fixed.isEmpty) {
       message(context, '请添加至少一个提醒时点。');
       return;
@@ -777,31 +786,33 @@ class _WaterSettingsPageState extends State<WaterSettingsPage> {
       message(context, '结束时间应晚于开始时间。');
       return;
     }
+    final intervalValue = fixedMode
+        ? widget.store.settings.interval
+        : int.tryParse(interval.trim());
+    if (intervalValue == null || intervalValue < 5) {
+      message(context, '最短间隔 5 分钟。');
+      return;
+    }
     setState(() => busy = true);
     await safeAction(context, () async {
       await widget.store.saveSettings(
         ReminderSettings(
           enabled: enabled,
-          goal: int.parse(goal.trim()),
-          cup: int.parse(cup.trim()),
+          goal: goalValue,
+          cup: cupValue,
           start: start,
           end: end,
-          interval: fixedMode ? current.interval : int.parse(interval.trim()),
-          fixed: fixedMode ? fixed : [],
+          interval: intervalValue,
+          fixed: fixedMode ? List<int>.unmodifiable(fixed) : const [],
         ),
       );
-      if (mounted) {
-        setState(() {});
-        message(context, '喝水设置已保存。');
-      }
+      if (mounted) message(context, '喝水设置已保存。');
     });
     if (mounted) setState(() => busy = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final state = widget.store.reminderState;
-    final until = state.scheduledUntil;
     return Scaffold(
       appBar: AppBar(title: const Text('喝水提醒')),
       bottomNavigationBar: SafeArea(
@@ -826,15 +837,26 @@ class _WaterSettingsPageState extends State<WaterSettingsPage> {
                     onChanged: (value) => setState(() => enabled = value),
                   ),
                   const Text('当天达标后暂停剩余提醒，次日按计划继续。'),
-                  if (state.failed)
-                    const Text('暂时无法安排通知，请检查系统设置后再试。')
-                  else if (state.allowed == false &&
-                      widget.store.settings.enabled)
-                    const Text('系统未允许通知，仍可手动记水。')
-                  else if (until != null)
-                    Text(
-                      '已安排至 ${dayLabel(until)} ${clockText(until.hour * 60 + until.minute)}，重新打开 App 时续排。',
-                    ),
+                  ListenableBuilder(
+                    listenable: widget.store,
+                    builder: (context, _) {
+                      final state = widget.store.reminderState;
+                      final until = state.scheduledUntil;
+                      if (state.failed) {
+                        return const Text('暂时无法安排通知，请检查系统设置后再试。');
+                      }
+                      if (state.allowed == false &&
+                          widget.store.settings.enabled) {
+                        return const Text('系统未允许通知，仍可手动记水。');
+                      }
+                      if (until != null) {
+                        return Text(
+                          '已安排至 ${dayLabel(until)} ${clockText(until.hour * 60 + until.minute)}，重新打开 App 时续排。',
+                        );
+                      }
+                      return const SizedBox.shrink();
+                    },
+                  ),
                 ],
               ),
             ),
