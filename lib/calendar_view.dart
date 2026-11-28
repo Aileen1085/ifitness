@@ -210,8 +210,7 @@ class _CalendarPageState extends State<CalendarPage> {
         : colors.onSurface;
     void openDay() {
       setState(() => selectedDay = day);
-      if (sessions != null)
-        openPage<void>(context, ReportPage(widget.store, day));
+      if (sessions != null) openTrainingReport(context, widget.store, day);
     }
 
     final radius = BorderRadius.circular(AppRadius.control);

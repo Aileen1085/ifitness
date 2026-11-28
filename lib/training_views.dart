@@ -13,12 +13,41 @@ import 'ui.dart';
 
 final _launchingWorkoutRoutes = <ModalRoute<dynamic>>{};
 
+Future<void> openTrainingReport(
+  BuildContext context,
+  FitnessStore store,
+  String day,
+) async {
+  if (!isCurrentRoute(context) ||
+      _launchingWorkoutRoutes.contains(ModalRoute.of(context))) {
+    return;
+  }
+  await openPage<void>(context, ReportPage(store, day));
+}
+
+Future<void> openWorkoutEditor(
+  BuildContext context,
+  FitnessStore store,
+  Workout workout, {
+  String? reportDay,
+}) async {
+  if (!isCurrentRoute(context) ||
+      _launchingWorkoutRoutes.contains(ModalRoute.of(context))) {
+    return;
+  }
+  await openPage<void>(
+    context,
+    WorkoutEditor(store, workout.copy(), reportDay: reportDay),
+  );
+}
+
 Future<void> launchWorkout(
   BuildContext context,
   FitnessStore store, {
   Plan? plan,
   ScheduledPlan? session,
   String? day,
+  String? reportDay,
 }) async {
   final route = ModalRoute.of(context);
   if (route == null ||
@@ -30,7 +59,10 @@ Future<void> launchWorkout(
     await safeAction(context, () async {
       final workout = await store.start(plan: plan, session: session, day: day);
       if (context.mounted && route.isCurrent) {
-        await openPage<void>(context, WorkoutEditor(store, workout));
+        await openPage<void>(
+          context,
+          WorkoutEditor(store, workout, reportDay: reportDay),
+        );
       }
     });
   } finally {
@@ -138,10 +170,7 @@ class TrainingPage extends StatelessWidget {
                   subtitle: Text(
                     '${dayLabel(DateTime.parse(draft.day))} · 已记 ${draft.completedGroups} 组',
                   ),
-                  onTap: () => openPage<void>(
-                    context,
-                    WorkoutEditor(store, draft.copy()),
-                  ),
+                  onTap: () => openWorkoutEditor(context, store, draft),
                   trailing: const Icon(Icons.chevron_right),
                 ),
               ),
@@ -679,9 +708,10 @@ class _PlanEditorState extends State<PlanEditor> {
 }
 
 class WorkoutEditor extends StatefulWidget {
-  const WorkoutEditor(this.store, this.workout, {super.key});
+  const WorkoutEditor(this.store, this.workout, {this.reportDay, super.key});
   final FitnessStore store;
   final Workout workout;
+  final String? reportDay;
 
   @override
   State<WorkoutEditor> createState() => _WorkoutEditorState();
@@ -729,6 +759,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
   }
 
   Future<void> add() async {
+    if (busy || !isCurrentRoute(context)) return;
     final selection = await openPage<ExerciseSelection>(
       context,
       ExerciseLibrary(widget.store, pick: true),
@@ -755,7 +786,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || !isCurrentRoute(context)) return;
     if (workout.exercises.any(
       (item) =>
           item.sets.any((set) => set.done && !set.valid(item.exercise.measure)),
@@ -777,30 +808,52 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
       message(context, '请检查活动热量或实练时长。');
       return;
     }
-    FocusScope.of(context).unfocus();
     setState(() => busy = true);
+    FocusScope.of(context).unfocus();
+    var saved = false;
     await safeAction(context, () async {
       await drafts;
       final completed = workout.copy()
         ..savedAt = workout.savedAt ?? widget.store.now();
       completed.name = name.text.trim().isEmpty ? '自由训练' : name.text.trim();
       await widget.store.saveWorkout(completed);
-      if (mounted) {
-        if (editing) {
-          Navigator.pop(context);
-        } else {
-          unawaited(
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => ReportPage(widget.store, workout.day),
-              ),
+      saved = true;
+      if (!mounted) return;
+      if (widget.reportDay == completed.day ||
+          (editing && widget.reportDay == null)) {
+        Navigator.pop(context);
+      } else {
+        unawaited(
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => ReportPage(widget.store, completed.day),
             ),
-          );
-        }
+          ),
+        );
       }
     });
-    if (mounted) setState(() => busy = false);
+    if (mounted && !saved) setState(() => busy = false);
+  }
+
+  Future<void> delete() async {
+    if (busy) return;
+    final confirmed = await confirm(
+      context,
+      editing ? '删除这场训练？' : '丢弃这份草稿？',
+      editing ? '训练日报和饮食热量会重新汇总。' : '草稿中填写的组记录会被删除。',
+      '删除',
+    );
+    if (!confirmed || !mounted || busy || !isCurrentRoute(context)) return;
+    setState(() => busy = true);
+    var deleted = false;
+    await safeAction(context, () async {
+      await drafts;
+      await widget.store.deleteWorkout(workout.id);
+      deleted = true;
+      if (mounted) Navigator.pop(context);
+    });
+    if (mounted && !deleted) setState(() => busy = false);
   }
 
   @override
@@ -809,32 +862,14 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
         .where((item) => item.exercise.measure != Measure.cardio)
         .fold(0, (count, item) => count + item.sets.length);
     final completed = workout.completedGroups;
-    return Scaffold(
+    final editor = Scaffold(
       appBar: AppBar(
         title: Text(editing ? '编辑训练' : '记录训练'),
         actions: [
           IconButton(
             tooltip: editing ? '删除训练' : '丢弃草稿',
             icon: const Icon(Icons.delete_outline),
-            onPressed: busy
-                ? null
-                : () async {
-                    if (!await confirm(
-                          context,
-                          editing ? '删除这场训练？' : '丢弃这份草稿？',
-                          editing ? '训练日报和饮食热量会重新汇总。' : '草稿中填写的组记录会被删除。',
-                          '删除',
-                        ) ||
-                        !context.mounted)
-                      return;
-                    setState(() => busy = true);
-                    await safeAction(context, () async {
-                      await drafts;
-                      await widget.store.deleteWorkout(workout.id);
-                      if (context.mounted) Navigator.pop(context);
-                    });
-                    if (mounted) setState(() => busy = false);
-                  },
+            onPressed: busy ? null : delete,
           ),
         ],
       ),
@@ -1031,6 +1066,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> {
         ),
       ),
     );
+    return PopScope(canPop: !busy, child: editor);
   }
 
   Widget _exercise(BuildContext context, LoggedExercise item) {
@@ -1427,7 +1463,13 @@ class ReportPage extends StatelessWidget {
                         : '${energy.incompleteCount} 场消耗不完整 · 查看当天饮食',
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => openPage<void>(context, FoodPage(store, day)),
+                  onTap: () {
+                    if (!isCurrentRoute(context)) return;
+                    openPage<void>(
+                      context,
+                      FoodPage(store, day, fromReport: true),
+                    );
+                  },
                 ),
               ),
               const SectionTitle('训练明细'),
@@ -1449,9 +1491,11 @@ class ReportPage extends StatelessWidget {
                             IconButton(
                               tooltip: '编辑记录',
                               icon: const Icon(Icons.edit_outlined),
-                              onPressed: () => openPage<void>(
+                              onPressed: () => openWorkoutEditor(
                                 context,
-                                WorkoutEditor(store, session.copy()),
+                                store,
+                                session,
+                                reportDay: day,
                               ),
                             ),
                           ],
@@ -1518,7 +1562,8 @@ class ReportPage extends StatelessWidget {
                 ),
             ],
             OutlinedButton.icon(
-              onPressed: () => launchWorkout(context, store, day: day),
+              onPressed: () =>
+                  launchWorkout(context, store, day: day, reportDay: day),
               icon: const Icon(Icons.add),
               label: const Text('补记训练'),
             ),

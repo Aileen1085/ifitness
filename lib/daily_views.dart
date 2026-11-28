@@ -202,7 +202,7 @@ class _TodayPageState extends State<TodayPage> {
                       FilledButton.icon(
                         style: TrainingFeature.actionStyle(context),
                         onPressed: () =>
-                            openPage<void>(context, ReportPage(store, day)),
+                            openTrainingReport(context, store, day),
                         icon: const Icon(Icons.assignment_outlined),
                         label: const Text('查看训练日报'),
                       )
@@ -216,10 +216,7 @@ class _TodayPageState extends State<TodayPage> {
                                 session: next,
                                 day: day,
                               )
-                            : () => openPage<void>(
-                                context,
-                                WorkoutEditor(store, draft.copy()),
-                              ),
+                            : () => openWorkoutEditor(context, store, draft),
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: Text(
                           draft != null
@@ -233,7 +230,7 @@ class _TodayPageState extends State<TodayPage> {
                       OutlinedButton.icon(
                         style: TrainingFeature.secondaryStyle(context),
                         onPressed: () =>
-                            openPage<void>(context, ReportPage(store, day)),
+                            openTrainingReport(context, store, day),
                         icon: const Icon(Icons.assignment_outlined),
                         label: const Text('查看训练日报'),
                       ),

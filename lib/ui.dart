@@ -551,25 +551,33 @@ Future<bool> confirm(
   String title,
   String note,
   String label,
-) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(note),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(label),
-          ),
-        ],
-      ),
-    ) ??
-    false;
+) async {
+  if (!isCurrentRoute(context)) return false;
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          void finish(bool confirmed) {
+            if (isCurrentRoute(context)) Navigator.pop(context, confirmed);
+          }
+
+          return AlertDialog(
+            title: Text(title),
+            content: Text(note),
+            actions: [
+              TextButton(
+                onPressed: () => finish(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(onPressed: () => finish(true), child: Text(label)),
+            ],
+          );
+        },
+      ) ??
+      false;
+}
+
+bool isCurrentRoute(BuildContext context) =>
+    context.mounted && ModalRoute.of(context)?.isCurrent == true;
 
 Future<T?> openPage<T>(BuildContext context, Widget screen) =>
     Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => screen));

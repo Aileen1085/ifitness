@@ -22,6 +22,21 @@ class _PendingWorkoutWrites extends MemoryRepository {
   }
 }
 
+class _CompletedWorkoutWrites extends MemoryRepository {
+  final savedIds = <String>[];
+  Completer<void>? hold;
+
+  @override
+  Future<void> put(Record value) async {
+    if (value.kind == 'workout' && value.data['savedAt'] != null) {
+      savedIds.add(value.id);
+      final pending = hold;
+      if (pending != null) await pending.future;
+    }
+    await super.put(value);
+  }
+}
+
 Future<void> _open(
   WidgetTester tester,
   Widget page, {
@@ -85,7 +100,16 @@ void main() {
       ], savedAt: testTime()),
     );
     await _open(tester, ReportPage(store, store.today));
-    await _tap(tester, find.byTooltip('编辑记录'));
+    final report = find.byType(ReportPage);
+    final reportRoute = ModalRoute.of(tester.element(report));
+    final edit = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == '编辑记录',
+    );
+    final editRecord = tester.widget<IconButton>(edit).onPressed!;
+    editRecord();
+    editRecord();
+    await tester.pumpAndSettle();
+    expect(find.byType(WorkoutEditor, skipOffstage: false), findsOneWidget);
 
     final reps = find.byKey(const ValueKey('one/amount/0'));
     await tester.ensureVisible(reps);
@@ -103,15 +127,83 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, save);
     expect(find.text('训练日报'), findsOneWidget);
+    expect(ModalRoute.of(tester.element(report)), same(reportRoute));
+    expect(find.text('20 kg × 11'), findsOneWidget);
+    expect(find.text('20 kg × 10'), findsOneWidget);
 
     final reopened = FitnessStore(repository, FakeReminders(), clock: testTime);
     await reopened.open();
     expect(reopened.report(reopened.today).groupCount, 2);
+    expect(reopened.report(reopened.today).sessions.single.id, 'saved');
     expect(
       reopened.saved.single.exercises.single.completed.map((set) => set.amount),
       [11, 10],
     );
+
+    await _tap(tester, find.textContaining('查看当天饮食'));
+    expect(find.text('饮食记录'), findsOneWidget);
+    await _tap(tester, find.text('热量收支'));
+    expect(find.byType(ReportPage, skipOffstage: false), findsOneWidget);
+    expect(ModalRoute.of(tester.element(report)), same(reportRoute));
+    expect(find.text('20 kg × 11'), findsOneWidget);
   });
+
+  testWidgets(
+    'rapid saves from a daily report write once and reuse that report',
+    (tester) async {
+      final repository = _CompletedWorkoutWrites();
+      final store = FitnessStore(repository, FakeReminders(), clock: testTime);
+      final exercise = builtInExercises.singleWhere(
+        (item) => item.name == '标准俯卧撑',
+      );
+      await store.saveWorkout(
+        Workout('previous', '已记录的训练', store.today, testTime(), [
+          LoggedExercise('pushup', Target(exercise), [
+            SetEntry('previous-set', amount: 10, done: true),
+          ]),
+        ], savedAt: testTime()),
+      );
+      await _open(tester, ReportPage(store, store.today));
+      final report = find.byType(ReportPage);
+      final reportRoute = ModalRoute.of(tester.element(report));
+      await _tap(tester, find.text('补记训练'));
+      await _tap(tester, find.text('添加动作'));
+      await _tap(tester, find.byTooltip('添加标准俯卧撑'));
+      await _tap(tester, find.byTooltip('完成本组'));
+      final draftId = store.drafts.single.id;
+
+      final pending = Completer<void>();
+      repository.hold = pending;
+      final save = find.byKey(const ValueKey('save-workout'));
+      await tester.tap(save);
+      await tester.tap(save);
+      await tester.pump();
+      expect(repository.savedIds, ['previous', draftId]);
+      expect(store.report(store.today).sessions, hasLength(1));
+
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(repository.savedIds, ['previous', draftId]);
+      expect(store.drafts, isEmpty);
+      expect(find.byType(ReportPage, skipOffstage: false), findsOneWidget);
+      expect(ModalRoute.of(tester.element(report)), same(reportRoute));
+      expect(tester.widget<StatStrip>(find.byType(StatStrip)).stats, [
+        ('2', '训练场次'),
+        ('2', '完成组数'),
+        ('1', '练过的动作'),
+      ]);
+      final reopened = FitnessStore(
+        repository,
+        FakeReminders(),
+        clock: testTime,
+      );
+      await reopened.open();
+      expect(
+        reopened.report(store.today).sessions.map((session) => session.id),
+        unorderedEquals(['previous', draftId]),
+      );
+    },
+  );
 
   testWidgets('double tapping free training makes one draft', (tester) async {
     final repository = _PendingWorkoutWrites();

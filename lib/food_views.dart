@@ -12,10 +12,11 @@ import 'training_views.dart';
 import 'ui.dart';
 
 class FoodPage extends StatelessWidget {
-  const FoodPage(this.store, this.day, {super.key});
+  const FoodPage(this.store, this.day, {this.fromReport = false, super.key});
 
   final FitnessStore store;
   final String day;
+  final bool fromReport;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -81,7 +82,7 @@ class FoodPage extends StatelessWidget {
             if (summary.workouts.sessions.isNotEmpty ||
                 summary.estimatedDeficit != null) ...[
               const SizedBox(height: AppSpace.md),
-              _EnergyBalance(store, summary),
+              _EnergyBalance(store, summary, fromReport: fromReport),
             ],
             const SizedBox(height: AppSpace.md),
             Surface(
@@ -234,10 +235,11 @@ class _IntakeSummary extends StatelessWidget {
 }
 
 class _EnergyBalance extends StatelessWidget {
-  const _EnergyBalance(this.store, this.day);
+  const _EnergyBalance(this.store, this.day, {required this.fromReport});
 
   final FitnessStore store;
   final NutritionDay day;
+  final bool fromReport;
 
   @override
   Widget build(BuildContext context) {
@@ -278,7 +280,13 @@ class _EnergyBalance extends StatelessWidget {
         subtitle: Text(lines.join('\n')),
         trailing: hasWorkout ? const Icon(Icons.chevron_right) : null,
         onTap: hasWorkout
-            ? () => openPage<void>(context, ReportPage(store, day.day))
+            ? () {
+                if (fromReport) {
+                  if (isCurrentRoute(context)) Navigator.pop(context);
+                } else {
+                  openTrainingReport(context, store, day.day);
+                }
+              }
             : null,
       ),
     );
