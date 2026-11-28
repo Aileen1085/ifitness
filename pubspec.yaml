@@ -1,0 +1,29 @@
+name: exercise_diary
+description: 本地优先的轻量健身日记
+publish_to: none
+version: 0.1.0+19
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.47.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.1
+  flutter_local_notifications: ^22.0.0
+  flutter_timezone: ^5.1.1
+  sqflite: ^2.4.6
+  timezone: ^0.11.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  shaders:
+    - shaders/movement_palette.frag
+  assets:
+    - assets/foods/common.json
+    - assets/movements/
+    - assets/anatomy/
+    - assets/ui/training_cat.webp
+    - assets/ui/app_mark.png
+    - assets/asset_credits.md
